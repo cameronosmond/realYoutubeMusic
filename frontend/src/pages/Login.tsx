@@ -9,39 +9,48 @@ function Login() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
 
-  const client = window.google.accounts.oauth2.initCodeClient({
-    client_id: clientId,
-    scope: "openid https://www.googleapis.com/auth/youtube.readonly", // openid to get unique id_token for storing per user in db
-    ux_mode: "popup",
-    callback: (res: { code: string }) => {
-      setLoading(true);
+  const handleLogin = () => {
+    if (!window.google?.accounts?.oauth2) {
+      console.error("Google Identity Services script has not loaded yet.");
+      return;
+    }
 
-      // calling googleSignIn lambda function via api gateway endpoint
-      fetch(`${apiUrl}/googleSignIn`, {
-        method: "POST",
-        body: JSON.stringify({ code: res.code }),
-        headers: {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        },
-      })
-        .then(async (res) => {
-          const data = await res.json();
-          setLoading(false);
+    const client = window.google.accounts.oauth2.initCodeClient({
+      client_id: clientId,
+      scope: "openid https://www.googleapis.com/auth/youtube.readonly", // openid to get unique id_token for storing per user in db
+      ux_mode: "popup",
+      callback: (res: { code: string }) => {
+        setLoading(true);
 
-          if (res.ok) {
-            const { encoded } = data;
-            navigate(`/dashboard/${encoded}`);
-          } else {
-            console.error("Error:", data.error || data);
-          }
+        // calling googleSignIn lambda function via api gateway endpoint
+        fetch(`${apiUrl}/googleSignIn`, {
+          method: "POST",
+          body: JSON.stringify({ code: res.code }),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
         })
-        .catch((err) => {
-          setLoading(false);
-          console.error("Fetch error:", err);
-        });
-    },
-  });
+          .then(async (res) => {
+            const data = await res.json();
+            setLoading(false);
+
+            if (res.ok) {
+              const { encoded } = data;
+              navigate(`/dashboard/${encoded}`);
+            } else {
+              console.error("Error:", data.error || data);
+            }
+          })
+          .catch((err) => {
+            setLoading(false);
+            console.error("Fetch error:", err);
+          });
+      },
+    });
+
+    client.requestCode();
+  };
 
   return (
     <FadeContent
@@ -59,7 +68,7 @@ function Login() {
       ) : (
         <>
           <h1>Welcome to Youtube Music Search</h1>
-          <button id="loginButton" type="button" onClick={() => client.requestCode()}>
+          <button id="loginButton" type="button" onClick={handleLogin}>
             Login with Google
           </button>
         </>
