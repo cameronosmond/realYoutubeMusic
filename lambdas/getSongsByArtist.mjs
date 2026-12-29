@@ -82,8 +82,10 @@ export const handler = async (event) => {
                     mapResult.push(...dataItems.reduce((acc, item) => {
                         // skip deleted videos or private videos that lack a title
                         if (item.snippet.title && item.snippet.title !== "Private video" && item.snippet.title !== "Deleted video") {
+                            const youtubeId = item.snippet.resourceId.videoId;
                             acc.push({
-                                youtubeId: item.snippet.resourceId.videoId,
+                                sk: `track#${playlistId}#${youtubeId}`,
+                                youtubeId,
                                 title: item.snippet.title,
                                 artist: item.snippet.videoOwnerChannelTitle || "Unknown Artist", 
                                 playlistTitle: playlist.snippet.title,
@@ -106,15 +108,22 @@ export const handler = async (event) => {
         // TTL is 7 days from now in seconds
         const expiresAt = Math.floor((Date.now() / 1000) + (7 * 24 * 60 * 60));
 
+        // deduplicate by sort key so duplicate songs in the same playlist don't fail BatchWriteCommand
+        const uniqueTracksMap = new Map();
+        for (const track of allTracks) {
+            uniqueTracksMap.set(track.sk, track);
+        }
+        const dedupedTracks = Array.from(uniqueTracksMap.values());
+
         // batch write to DDB
-        const chunks = chunkArray(allTracks, 25); // DDB max is 25 items per batch
+        const chunks = chunkArray(dedupedTracks, 25); // DDB max is 25 items per batch
         
         for (const chunk of chunks) {
             const putRequests = chunk.map(track => ({
                 PutRequest: {
                     Item: {
                         user_id: userId,
-                        sk: `track#${track.youtubeId}`,
+                        sk: track.sk,
                         youtubeId: track.youtubeId,
                         title: track.title,
                         artist: track.artist,
@@ -147,7 +156,7 @@ export const handler = async (event) => {
             }
         }));
 
-        console.log(`Successfully synced ${allTracks.length} tracks for user ${userId}.`);
+        console.log(`Successfully synced ${dedupedTracks.length} tracks for user ${userId}.`);
         return { statusCode: 200 };
     } catch (error) {
         console.error("Sync Lambda Error:", error);
