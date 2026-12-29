@@ -54,6 +54,24 @@ export const handler = async (event) => {
     if (!payload?.sub) throw new Error("Invalid token");
     const userId = payload.sub; 
 
+    const REQUIRED_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+    const grantedScopes = (tokens.scope || "").split(" ");
+
+    if (!grantedScopes.includes(REQUIRED_SCOPE)) {
+      console.warn(`User ${userId} did not grant required scope: ${REQUIRED_SCOPE}`);
+      return {
+        statusCode: 403,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Headers": "Content-Type,X-Requested-With",
+        },
+        body: JSON.stringify({
+          error: "YouTube read permission is required. Please sign in again and check the YouTube access box.",
+        }),
+      };
+    }
+
     const getResult = await ddb.send(
       new GetCommand({
         TableName: TABLE_NAME,
