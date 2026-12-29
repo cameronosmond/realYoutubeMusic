@@ -14,7 +14,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function Dashboard() {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const apiUrl = import.meta.env.VITE_API_URL;
   const navigate = useNavigate();
   const { encoded } = useParams<{ encoded: string }>();
@@ -38,6 +38,13 @@ function Dashboard() {
       }),
     });
 
+    if (res.status === 503) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(
+        data.error || "YouTube sync failed temporarily. Please sign in again to retry.",
+      );
+    }
+
     if (res.status === 202) {
       if (attempt > maxRetries) {
         throw new Error("Sync timeout: Background process took too long.");
@@ -51,18 +58,18 @@ function Dashboard() {
       return pollSearch(artistNameLower, attempt + 1);
     }
 
-    const data = await res.json();
-
-    if (res.ok) {
-      return data;
-    } else {
-      throw new Error(data.error || "Search failed");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Search failed with status ${res.status}.`);
     }
+
+    return await res.json();
   };
 
   const getSongs = async (formData: FormData) => {
     const artistName = formData.get("artistName") as string;
     const artistNameLower = artistName.toLowerCase();
+    setErrorMessage(null);
 
     try {
       const songs = await pollSearch(artistNameLower);
@@ -71,7 +78,11 @@ function Dashboard() {
     } catch (error) {
       console.error(error);
       setLoading(false);
-      setError(true);
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong while searching. Please try again.",
+      );
     }
   };
 
@@ -99,7 +110,7 @@ function Dashboard() {
               id="form"
               action={(formData: FormData) => {
                 setLoading(true);
-                setError(false);
+                setErrorMessage(null);
                 getSongs(formData);
               }}>
               <input
@@ -111,7 +122,14 @@ function Dashboard() {
                 Search
               </button>
             </form>
-            {error && <h2 color="red">Error, try logging in again</h2>}
+            {errorMessage && (
+              <div role="alert" style={{ color: "#ff6b6b", marginTop: "1rem" }}>
+                <p>{errorMessage}</p>
+                <button type="button" onClick={() => navigate("/")}>
+                  Back to Login
+                </button>
+              </div>
+            )}
           </>
         )}
       </FadeContent>

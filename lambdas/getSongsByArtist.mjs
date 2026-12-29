@@ -1,5 +1,5 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, BatchWriteCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, BatchWriteCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
 const client = new DynamoDBClient({ region: "us-east-1" });
 const ddb = DynamoDBDocumentClient.from(client);
@@ -37,7 +37,7 @@ export const handler = async (event) => {
         const tokenJson = await tokenRes.json();
         
         if (!tokenRes.ok) {
-            throw new Error(`Failed to fetch access token: ${tokenJson.error_description || tokenJson.error}`);
+            throw new Error(`Failed to fetch access token (${tokenJson.error}): ${tokenJson.error_description || tokenJson.error}`);
         }
         const access_token = tokenJson.access_token;
 
@@ -160,21 +160,36 @@ export const handler = async (event) => {
         return { statusCode: 200 };
     } catch (error) {
         console.error("Sync Lambda Error:", error);
-        
-        // revert syncStatus to complete so the user isn't permanently locked out of searching if a crash happens
-        try {
-            await ddb.send(new PutCommand({
-                TableName: process.env.TABLE_NAME,
-                Item: {
-                    user_id: userId,
-                    sk: "meta",
-                    syncStatus: "COMPLETE",
-                    refresh_token: refreshToken
-                    // intentionally omitting lastSyncedAt so it triggers a retry on their next login
-                }
-            }));
-        } catch (dbError) {
-            console.error("Failed to unlock sync status:", dbError);
+
+        const errorCode = error?.response?.data?.error;
+        const errorMessage = error?.message || "";
+        const isInvalidGrant =
+            errorCode === "invalid_grant" || errorMessage.includes("invalid_grant");
+
+        if (isInvalidGrant) {
+            console.warn(`Refresh token expired or revoked for user ${userId}. Marking AUTH_REQUIRED.`);
+            await ddb.send(
+                new UpdateCommand({
+                    TableName: TABLE_NAME,
+                    Key: { user_id: userId, sk: "meta" },
+                    UpdateExpression: "SET syncStatus = :status REMOVE refresh_token, lastSyncedAt",
+                    ExpressionAttributeValues: {
+                        ":status": "AUTH_REQUIRED",
+                    },
+                })
+            );
+        } else {
+            // Transient failure: mark FAILED but preserve lastSyncedAt so returning users can still use valid cache
+            await ddb.send(
+                new UpdateCommand({
+                    TableName: TABLE_NAME,
+                    Key: { user_id: userId, sk: "meta" },
+                    UpdateExpression: "SET syncStatus = :status",
+                    ExpressionAttributeValues: {
+                        ":status": "FAILED",
+                    },
+                })
+            );
         }
 
         throw error;

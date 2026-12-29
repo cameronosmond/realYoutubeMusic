@@ -7,6 +7,12 @@ const docClient = DynamoDBDocumentClient.from(dbClient);
 const oauthClient = new OAuth2Client();
 
 export const handler = async (event) => {
+    const corsHeaders = {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Content-Type,X-Requested-With",
+    };
+
     try {
         const clientId = process.env.GOOGLE_CLIENT_ID;
         const TABLE_NAME = process.env.TABLE_NAME;
@@ -62,8 +68,22 @@ export const handler = async (event) => {
         if (!meta || meta.syncStatus === "IN_PROGRESS") {
             return { 
                 statusCode: 202, 
-                headers: { "Content-Type": "application/json" },
+                headers: corsHeaders,
                 body: JSON.stringify({ message: "Library is syncing, please poll again." }) 
+            };
+        }
+
+        const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+        const lastSyncedMs = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).getTime() : 0;
+        const hasValidCache = Boolean(lastSyncedMs && Date.now() - lastSyncedMs <= SEVEN_DAYS_MS);
+
+        if (meta.syncStatus === "FAILED" && !hasValidCache) {
+            return {
+                statusCode: 503,
+                headers: corsHeaders,
+                body: JSON.stringify({
+                    error: "YouTube sync failed temporarily. Please sign in again to retry.",
+                }),
             };
         }
 
@@ -115,6 +135,7 @@ export const handler = async (event) => {
         console.error("Search error:", error);
         return { 
             statusCode: 500, 
+            headers: corsHeaders,
             body: JSON.stringify({ error: "Internal Server Error or Invalid Token" }) 
         };
     }
