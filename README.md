@@ -37,9 +37,9 @@ If you're an employer or reviewer and would like access, feel free to contact me
 ## Features
 
 - User login with Google OAuth2 to access YouTube data
-- Store user id and refresh token securely in DynamoDB
+- Store user metadata, refresh token, and cached playlist tracks (7-day TTL) in DynamoDB
 - Static React frontend hosted on S3
-- Serverless backend with Lambda functions
+- Serverless backend with Lambda functions for auth, background sync, and search
 
 ## Note on Google OAuth Verification
 
@@ -71,25 +71,28 @@ If you're an employer or reviewer and would like access, feel free to contact me
    - `cd lambdas`
    - `zip -r getSongsByArtist.zip getSongsByArtist.mjs node_modules package.json`
    - `zip -r googleSignIn.zip googleSignIn.mjs node_modules package.json`
-   - Go to AWS console and make two separate lambda functions:
-     googleSignIn and getSongsByArtist
-   - Upload the zip files, getSongsByArtist.zip and googleSignIn.zip, to their respective lambda functions
+   - `zip -r search.zip search.mjs node_modules package.json`
+   - Go to AWS console and make three separate lambda functions:
+     googleSignIn, getSongsByArtist, and search
+   - Upload the zip files, getSongsByArtist.zip, googleSignIn.zip, and search.zip, to their respective lambda functions
    - Ensure handler in AWS matches the file name for that function,
-     i.e. getSongsByArtist.handler, googleSignIn.handler
+     i.e. getSongsByArtist.handler, googleSignIn.handler, search.handler
    - Under Configuration->General configuration:
      googleSignIn - make Timeout 10sec,
+     search - make Timeout 10sec,
      getSongsByArtist - make Timeout 1min and Memory 256MB
    - Under Configuration->Environment variables:
-     for both functions, add environment variables GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET
+     for googleSignIn & getSongsByArtist, add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, & TABLE_NAME;
+     for search, add GOOGLE_CLIENT_ID & TABLE_NAME
 
 4. API Gateway
 
    - Create HTTP API
-   - Add POST endpoints for getSongsByArtist and googleSignIn lambda functions
+   - Add POST endpoints for googleSignIn and search lambda functions (getSongsByArtist is invoked asynchronously by googleSignIn)
 
 5. DynamoDB
 
-   - Create table with partition key 'user_id' and column 'refresh_token'
+   - Create table with partition key 'user_id' (String) and sort key 'sk' (String), and enable TTL on the 'expiresAt' attribute
 
 6. Google Cloud
 
@@ -156,6 +159,7 @@ If you're an employer or reviewer and would like access, feel free to contact me
 - VITE_GOOGLE_CLIENT_ID | Google OAuth Client ID
 - GOOGLE_CLIENT_ID | Google OAuth Client ID
 - GOOGLE_CLIENT_SECRET | Google OAuth Client Secret
+- TABLE_NAME | Name of your DynamoDB table
 
 ## License
 
