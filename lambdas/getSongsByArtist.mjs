@@ -1,5 +1,5 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, BatchWriteCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
 const client = new DynamoDBClient({ region: "us-east-1" });
 const ddb = DynamoDBDocumentClient.from(client);
@@ -15,31 +15,50 @@ export const handler = async (event) => {
     const TABLE_NAME = process.env.TABLE_NAME;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     const clientId = process.env.GOOGLE_CLIENT_ID;
-    const { userId, refreshToken } = event;
+    const { userId, refreshToken, access_token: eventAccessToken } = event;
 
-    if (!userId || !refreshToken) {
-        console.error("Missing userId or refreshToken in event payload.");
+    if (!userId) {
+        console.error("Missing userId in event payload.");
         return; 
     }
 
     try {
-        // exchange refresh token for a fresh access token
-        const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-                client_id: clientId,
-                client_secret: clientSecret,
-                refresh_token: refreshToken,
-                grant_type: "refresh_token",
-            }),
-        });
-        const tokenJson = await tokenRes.json();
-        
-        if (!tokenRes.ok) {
-            throw new Error(`Failed to fetch access token (${tokenJson.error}): ${tokenJson.error_description || tokenJson.error}`);
+        let access_token = eventAccessToken;
+        let effectiveRefreshToken = refreshToken;
+
+        // Only hit DynamoDB + Google's token endpoint if no fresh access_token was passed in
+        if (!access_token) {
+            if (!effectiveRefreshToken) {
+                const metaRes = await ddb.send(
+                    new GetCommand({
+                        TableName: TABLE_NAME,
+                        Key: { user_id: userId, sk: "meta" },
+                    })
+                );
+                effectiveRefreshToken = metaRes.Item?.refresh_token;
+            }
+
+            if (!effectiveRefreshToken) {
+                throw new Error("invalid_grant: No refresh token found for user.");
+            }
+
+            const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    refresh_token: effectiveRefreshToken,
+                    grant_type: "refresh_token",
+                }),
+            });
+            const tokenJson = await tokenRes.json();
+
+            if (!tokenRes.ok) {
+                throw new Error(`Failed to fetch access token (${tokenJson.error}): ${tokenJson.error_description || tokenJson.error}`);
+            }
+            access_token = tokenJson.access_token;
         }
-        const access_token = tokenJson.access_token;
 
         // fetch user's playlists
         const playlistRes = await fetch("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50", {
@@ -144,16 +163,15 @@ export const handler = async (event) => {
             await new Promise(resolve => setTimeout(resolve, 75));
         }
 
-        // set sync as complete
-        await ddb.send(new PutCommand({
+        // set sync as complete (preserving existing refresh_token in meta)
+        await ddb.send(new UpdateCommand({
             TableName: TABLE_NAME,
-            Item: {
-                user_id: userId,
-                sk: "meta",
-                syncStatus: "COMPLETE",
-                lastSyncedAt: new Date().toISOString(),
-                refresh_token: refreshToken
-            }
+            Key: { user_id: userId, sk: "meta" },
+            UpdateExpression: "SET syncStatus = :status, lastSyncedAt = :lastSyncedAt",
+            ExpressionAttributeValues: {
+                ":status": "COMPLETE",
+                ":lastSyncedAt": new Date().toISOString(),
+            },
         }));
 
         console.log(`Successfully synced ${dedupedTracks.length} tracks for user ${userId}.`);

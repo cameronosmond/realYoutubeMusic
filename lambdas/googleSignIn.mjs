@@ -119,7 +119,8 @@ export const handler = async (event) => {
     if (needsSync) {
         const syncPayload = {
             userId: userId,
-            refreshToken: refreshToken
+            refreshToken: refreshToken,
+            access_token: tokens.access_token,
         };
 
         await lambdaClient.send(new InvokeCommand({
