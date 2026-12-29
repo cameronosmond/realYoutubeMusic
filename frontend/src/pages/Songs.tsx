@@ -12,7 +12,9 @@ interface Song {
 
 function Songs() {
   const location = useLocation();
-  const songs = (location.state as { songs: Song[] })?.songs;
+  const locationState = location.state as { songs?: Song[]; stale?: boolean } | null;
+  const songs = locationState?.songs ?? [];
+  const stale = Boolean(locationState?.stale);
   const [loading, setLoading] = useState(false);
   const [songsArray, setSongsArray] = useState<Song[]>([]);
   const [totalSongs, setTotalSongs] = useState(0);
@@ -62,6 +64,17 @@ function Songs() {
         easing="ease-out"
         initialOpacity={0}>
         <h1>Songs by {artist} in your playlists</h1>
+        {stale && (
+          <div role="status" style={{ color: "#ffd166", marginBottom: "1rem" }}>
+            <p>
+              Your latest YouTube sync failed, so these results may be outdated.{" "}
+              <Link to="/" style={{ color: "inherit", textDecoration: "underline" }}>
+                Log back in
+              </Link>{" "}
+              to refresh your library.
+            </p>
+          </div>
+        )}
         {loading ? (
           <FourSquare
             color="rgba(255, 255, 255, 0.87)"

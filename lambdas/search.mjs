@@ -64,15 +64,25 @@ export const handler = async (event) => {
 
         const meta = metaResponse.Item;
 
-        // if no meta record exists or it's currently syncing, tell frontend to poll
-        if (!meta || meta.syncStatus === "IN_PROGRESS") {
-            return { 
-                statusCode: 202, 
+        // 1. Missing meta record or revoked/expired refresh token -> force re-login
+        if (!meta || meta.syncStatus === "AUTH_REQUIRED") {
+            return {
+                statusCode: 401,
                 headers: corsHeaders,
-                body: JSON.stringify({ message: "Library is syncing, please poll again." }) 
+                body: JSON.stringify({ error: "Authentication required. Please log in again." }),
             };
         }
 
+        // 2. Sync currently running -> tell Dashboard to keep polling
+        if (meta.syncStatus === "IN_PROGRESS") {
+            return { 
+                statusCode: 202, 
+                headers: corsHeaders,
+                body: JSON.stringify({ status: "SYNCING" }) 
+            };
+        }
+
+        // 3. Check 7-day track TTL validity
         const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
         const lastSyncedMs = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).getTime() : 0;
         const hasValidCache = Boolean(lastSyncedMs && Date.now() - lastSyncedMs <= SEVEN_DAYS_MS);
@@ -84,6 +94,14 @@ export const handler = async (event) => {
                 body: JSON.stringify({
                     error: "YouTube sync failed temporarily. Please sign in again to retry.",
                 }),
+            };
+        }
+
+        if (!hasValidCache) {
+            return {
+                statusCode: 401,
+                headers: corsHeaders,
+                body: JSON.stringify({ error: "Library cache expired. Please log in again." }),
             };
         }
 
@@ -127,8 +145,11 @@ export const handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(cleanResults)
+            headers: corsHeaders,
+            body: JSON.stringify({
+                songs: cleanResults,
+                stale: meta.syncStatus === "FAILED",
+            })
         };
 
     } catch (error) {

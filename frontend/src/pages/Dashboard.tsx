@@ -10,6 +10,11 @@ interface Song {
   thumbnailUrl?: string;
 }
 
+interface SearchResult {
+  songs: Song[];
+  stale: boolean;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function Dashboard() {
@@ -22,7 +27,7 @@ function Dashboard() {
   const pollSearch = async (
     artistNameLower: string,
     attempt = 1,
-  ): Promise<Song[]> => {
+  ): Promise<SearchResult | null> => {
     const maxRetries = 15;
     const baseDelay = 1500;
 
@@ -37,6 +42,13 @@ function Dashboard() {
         encoded,
       }),
     });
+
+    if (res.status === 401) {
+      navigate("/", {
+        state: { error: "Your session or library cache expired. Please sign in again." },
+      });
+      return null;
+    }
 
     if (res.status === 503) {
       const data = await res.json().catch(() => ({}));
@@ -63,7 +75,14 @@ function Dashboard() {
       throw new Error(data.error || `Search failed with status ${res.status}.`);
     }
 
-    return await res.json();
+    const data = await res.json();
+    if (Array.isArray(data)) {
+      return { songs: data, stale: false };
+    }
+    return {
+      songs: data.songs ?? [],
+      stale: Boolean(data.stale),
+    };
   };
 
   const getSongs = async (formData: FormData) => {
@@ -72,9 +91,13 @@ function Dashboard() {
     setErrorMessage(null);
 
     try {
-      const songs = await pollSearch(artistNameLower);
+      const result = await pollSearch(artistNameLower);
       setLoading(false);
-      navigate(`/songs/${encoded}/${artistName}`, { state: { songs } });
+
+      if (!result) return; // Handled by 401 redirect to Login
+      navigate(`/songs/${encoded}/${artistName}`, {
+        state: { songs: result.songs, stale: result.stale },
+      });
     } catch (error) {
       console.error(error);
       setLoading(false);
